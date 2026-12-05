@@ -4,10 +4,10 @@ from cbuild import (
     compile_c,
     compile_cpp,
     link,
-    Application
+    BuildTarget
 )
 
-app = Application("testProgram")
+app = BuildTarget("testProgram")
 
 
 @app.forEach("*.c")

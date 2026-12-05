@@ -45,7 +45,7 @@ class _BuildStep:
             )
         )
 
-class Application:
+class BuildTarget:
     def __init__(self, name: str):
         self.name = name
         self.requirements = []
