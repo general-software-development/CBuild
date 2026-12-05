@@ -10,6 +10,7 @@ requires-python = ">=3.12"
 dependencies = [
     "packaging>=26.4",
     "resolvelib>=1.2.1",
+    "rich>=15.0.0",
     "wcmatch>=13.0",
 ]
 
