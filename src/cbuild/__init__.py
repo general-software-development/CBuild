@@ -15,6 +15,51 @@ import hashlib
 import json
 import base64
 import os
+from enum import IntFlag
+
+class CompileFlags(IntFlag):
+    Default = 0b0000
+    AllWarnings = 0b0001
+    ExtraWarnings = 0b0010
+    PedanticWarnings = 0b0100
+    ErrorOnAllWarnings = 0b1000
+
+    @classmethod
+    def get_gnu(cls, flags: "CompileFlags") -> list[str]:
+        result = []
+
+        if flags & cls.PedanticWarnings:
+            result.extend(["-Wall", "-Wextra", "-Wpedantic"])
+        elif flags & cls.ExtraWarnings:
+            result.extend(["-Wall", "-Wextra"])
+        elif flags & cls.AllWarnings:
+            result.append("-Wall")
+
+        if flags & cls.ErrorOnAllWarnings:
+            result.append("-Werror")
+
+        return result
+
+    @classmethod
+    def get_msvc(cls, flags: "CompileFlags", *, cpp: bool = True) -> list[str]:
+        result = []
+
+        if flags & cls.PedanticWarnings:
+            result.append("/W4")
+
+            if cpp:
+                result.append("/permissive-")
+
+        elif flags & cls.ExtraWarnings:
+            result.append("/W4")
+
+        elif flags & cls.AllWarnings:
+            result.append("/W3")
+
+        if flags & cls.ErrorOnAllWarnings:
+            result.append("/WX")
+
+        return result
 
 repos = set()
 global_cons: Console
@@ -277,7 +322,7 @@ class BuildTarget:
         builtins.print = _original_print
         progress.stop()
 
-async def compile_c(file: Path, static: bool = False, shared_library: bool = False, position_independent: bool = True):
+async def compile_c(file: Path, static: bool = False, shared_library: bool = False, position_independent: bool = True, compFlags: CompileFlags = CompileFlags.AllWarnings):
     global global_cons
     (Path.cwd() / "build").mkdir(0o755, True, True)
 
@@ -286,6 +331,7 @@ async def compile_c(file: Path, static: bool = False, shared_library: bool = Fal
         ["-fPIE"] if position_independent else
         ["-fno-pie", "-fno-pic"]
     )
+    gnuflags.extend(CompileFlags.get_gnu(compFlags))
 
     if av_compilers.has_clang():
         p = await asyncio.create_subprocess_exec(
@@ -297,7 +343,7 @@ async def compile_c(file: Path, static: bool = False, shared_library: bool = Fal
         )
     elif av_compilers.has_msvc():
         p = await asyncio.create_subprocess_exec(
-            "cl", "/c", "/TC", "/MT" if static else "/MD", file.absolute(), "/Fo" + str((Path.cwd() / "build" / (file.name.removesuffix(".c") + ".o")).relative_to(Path.cwd()))
+            "cl", "/c", "/TC", *CompileFlags.get_msvc(compFlags, cpp=False), "/MT" if static else "/MD", file.absolute(), "/Fo" + str((Path.cwd() / "build" / (file.name.removesuffix(".c") + ".o")).relative_to(Path.cwd()))
         )
     else:
         raise RuntimeError()
@@ -306,7 +352,7 @@ async def compile_c(file: Path, static: bool = False, shared_library: bool = Fal
         raise RuntimeError(f"Compilation failed: {file}")
     global_cons.print(f"CC\t{file.absolute().relative_to(Path.cwd()).name}")
 
-async def compile_cpp(file: Path, static: bool = False, shared_library: bool = False, position_independent: bool = True):
+async def compile_cpp(file: Path, static: bool = False, shared_library: bool = False, position_independent: bool = True, compFlags: CompileFlags = CompileFlags.AllWarnings):
     global global_cons
     (Path.cwd() / "build").mkdir(0o755, True, True)
 
@@ -315,6 +361,7 @@ async def compile_cpp(file: Path, static: bool = False, shared_library: bool = F
         ["-fPIE"] if position_independent else
         ["-fno-pie", "-fno-pic"]
     )
+    gnuflags.extend(CompileFlags.get_gnu(compFlags))
 
     if av_compilers.has_clang():
         p = await asyncio.create_subprocess_exec(
@@ -326,7 +373,7 @@ async def compile_cpp(file: Path, static: bool = False, shared_library: bool = F
         )
     elif av_compilers.has_msvc():
         p = await asyncio.create_subprocess_exec(
-            "cl", "/c", "/TP", "/MT" if static else "/MD", file.absolute(), "/Fo" + str((Path.cwd() / "build" / (file.name.removesuffix(".cpp").removesuffix(".cxx") + ".o")).relative_to(Path.cwd()))
+            "cl", "/c", "/TP", *CompileFlags.get_msvc(compFlags, cpp=True), "/MT" if static else "/MD", file.absolute(), "/Fo" + str((Path.cwd() / "build" / (file.name.removesuffix(".cpp").removesuffix(".cxx") + ".o")).relative_to(Path.cwd()))
         )
     else:
         raise RuntimeError()
@@ -335,12 +382,12 @@ async def compile_cpp(file: Path, static: bool = False, shared_library: bool = F
         raise RuntimeError(f"Compilation failed: {file}")
     global_cons.print(f"CXX\t{file.absolute().relative_to(Path.cwd()).name}")
 
-async def compile_auto(file: Path, static: bool = False, shared_library: bool = False, position_independent: bool = True):
+async def compile_auto(file: Path, static: bool = False, shared_library: bool = False, position_independent: bool = True, compFlags: CompileFlags = CompileFlags.AllWarnings):
     name = file.name.lower()
     if name.endswith(".cpp") or name.endswith("cxx"):
-        await compile_cpp(file, static, shared_library, position_independent)
+        await compile_cpp(file, static, shared_library, position_independent, compFlags)
     elif name.endswith(".c"):
-        await compile_c(file, static, shared_library, position_independent)
+        await compile_c(file, static, shared_library, position_independent, compFlags)
     else:
         raise RuntimeError()
 
