@@ -22,21 +22,10 @@ async def build_cpp(file: Path):
     await compile_cpp(file)
 
 @app.require(build_c, build_cpp)
+@app.forAll("**/*.o")
 @app.step
-async def link_main():
+async def link_main(objectFiles: list[Path]):
     await link(
-        [
-            Path("c1.o"),
-            Path("c2.o"),
-            Path("c3.o"),
-            Path("cpp1.o"),
-            Path("cpp2.o"),
-            Path("cpp3.o"),
-            Path("cpp4.o"),
-            Path("main.o")
-        ],
+        objectFiles,
         Path("main")
     )
-
-
-asyncio.run(app.build())
