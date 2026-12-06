@@ -226,7 +226,7 @@ class BuildTarget:
             @wraps(fn.fn)
             async def __inner2(*args, **kwargs):
                 for step in steps:
-                    for substep in self.build_progress[step]:
+                    for substep in self.build_progress.get(step, []):
                         await substep
                 await fn.fn(*args, **kwargs)
             fn2 = copy.deepcopy(fn)
