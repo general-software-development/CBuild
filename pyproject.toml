@@ -1,7 +1,7 @@
 [project]
 name = "cbuild"
 version = "0.1.0"
-description = "Add your description here"
+description = "CBuild - a Python-based C/C++ build system"
 readme = "README.md"
 authors = [
     { name = "Bogdan", email = "github.34373732@gmail.com" }
