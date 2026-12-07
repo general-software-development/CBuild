@@ -16,6 +16,7 @@ import json
 import base64
 import os
 from enum import IntFlag
+from contextvars import ContextVar
 
 class CompileFlags(IntFlag):
     Default = 0b0000
@@ -102,6 +103,11 @@ def set_repositories(*_repos: str):
     for repo in _repos:
         repos.add(repo)
 
+current_step: ContextVar["_BuildStep | None"] = ContextVar(
+    "current_step",
+    default=None
+)
+
 class _BuildStep:
     def __init__(self, name: str, fileTargets: list[str], buildDependencies: list[str], fn: Callable[..., Coroutine]):
         self.name = name
@@ -110,8 +116,20 @@ class _BuildStep:
         self.fn = fn
         self.stepsDone = 0
 
-    def __call__(self, *args: Any, **kwds: Any) -> Coroutine:
-        return self.fn(*args, **kwds)
+        self.cStandard = "c17"
+        self.cppStandard = "c++20"
+        self.ccppIncludeDirs: list[Path] = []
+
+    async def __call__(self, *args: Any, **kwargs: Any):
+        if current_step.get() is not None:
+            return await self.fn(*args, **kwargs)
+
+        token = current_step.set(self)
+
+        try:
+            return await self.fn(*args, **kwargs)
+        finally:
+            current_step.reset(token)
 
     def steps(self) -> int:
         return sum(
@@ -221,6 +239,24 @@ class BuildTarget:
             return b
         return decorator
 
+    def stepConfig(self, cStandard: str = "c17", cppStandard: str = "c++20", includeDirs: list[str | Path] | None = None) -> Callable[[_BuildStep], _BuildStep]:
+        def decorator(bs: _BuildStep) -> _BuildStep:
+            bs2 = copy.deepcopy(bs)
+            bs2.cStandard = cStandard
+            bs2.cppStandard = cppStandard
+
+            if includeDirs is not None:
+                bs2.ccppIncludeDirs.extend([
+                    Path(directory).resolve()
+                    for directory in includeDirs
+                ])
+
+            self.build_steps[bs2.name] = bs2
+
+            return bs2
+        
+        return decorator
+
     def require(self, *steps: _BuildStep) -> Callable[[_BuildStep], _BuildStep]:
         def decorator(fn: _BuildStep):
             @wraps(fn.fn)
@@ -228,7 +264,7 @@ class BuildTarget:
                 for step in steps:
                     for substep in self.build_progress.get(step, []):
                         await substep
-                await fn.fn(*args, **kwargs)
+                await fn(*args, **kwargs)
             fn2 = copy.deepcopy(fn)
             fn2.bd.extend(map(lambda x: x.name, steps))
             fn2.fn = __inner2
@@ -312,11 +348,11 @@ class BuildTarget:
         await_all = []
         for bs, steps in self.build_progress.items():
             for coroutine in steps:
-                async def __inner(bs):
+                async def __inner(bs, coroutine: asyncio.Task):
                     await coroutine
                     progress.advance(tasks[bs])
                     progress.advance(task0)
-                await_all.append(__inner(bs))
+                await_all.append(__inner(bs, coroutine))
 
         results = await asyncio.gather(*await_all)
         builtins.print = _original_print
@@ -333,6 +369,26 @@ async def compile_c(file: Path, static: bool = False, shared_library: bool = Fal
     )
     gnuflags.extend(CompileFlags.get_gnu(compFlags))
 
+    step = current_step.get()
+
+    standard = step.cStandard if step is not None else "c17"
+
+    gnuflags.append(f"-std={standard}")
+
+    include_dirs = step.ccppIncludeDirs if step is not None else []
+
+    gnu_includes = [
+        f"-I{directory}"
+        for directory in include_dirs
+    ]
+
+    msvc_includes = [
+        f"/I{directory}"
+        for directory in include_dirs
+    ]
+
+    gnuflags.extend(gnu_includes)
+
     if av_compilers.has_clang():
         p = await asyncio.create_subprocess_exec(
             "clang", "-c", file.absolute(), *gnuflags, "-o", Path.cwd() / "build" / (file.name.removesuffix(".c") + ".o")
@@ -343,7 +399,7 @@ async def compile_c(file: Path, static: bool = False, shared_library: bool = Fal
         )
     elif av_compilers.has_msvc():
         p = await asyncio.create_subprocess_exec(
-            "cl", "/c", "/TC", *CompileFlags.get_msvc(compFlags, cpp=False), "/MT" if static else "/MD", file.absolute(), "/Fo" + str((Path.cwd() / "build" / (file.name.removesuffix(".c") + ".o")).relative_to(Path.cwd()))
+            "cl", "/c", "/TC", *CompileFlags.get_msvc(compFlags, cpp=False), f"/std:{standard}", *msvc_includes, "/MT" if static else "/MD", file.absolute(), "/Fo" + str((Path.cwd() / "build" / (file.name.removesuffix(".c") + ".o")).relative_to(Path.cwd()))
         )
     else:
         raise RuntimeError()
@@ -363,6 +419,26 @@ async def compile_cpp(file: Path, static: bool = False, shared_library: bool = F
     )
     gnuflags.extend(CompileFlags.get_gnu(compFlags))
 
+    step = current_step.get()
+
+    standard = step.cppStandard if step is not None else "c++20"
+
+    gnuflags.append(f"-std={standard}")
+
+    include_dirs = step.ccppIncludeDirs if step is not None else []
+
+    gnu_includes = [
+        f"-I{directory}"
+        for directory in include_dirs
+    ]
+
+    msvc_includes = [
+        f"/I{directory}"
+        for directory in include_dirs
+    ]
+
+    gnuflags.extend(gnu_includes)
+
     if av_compilers.has_clang():
         p = await asyncio.create_subprocess_exec(
             "clang++", "-c", file.absolute(), *gnuflags, "-o", Path.cwd() / "build" / (file.name.removesuffix(".cpp").removesuffix(".cxx") + ".o")
@@ -373,7 +449,7 @@ async def compile_cpp(file: Path, static: bool = False, shared_library: bool = F
         )
     elif av_compilers.has_msvc():
         p = await asyncio.create_subprocess_exec(
-            "cl", "/c", "/TP", *CompileFlags.get_msvc(compFlags, cpp=True), "/MT" if static else "/MD", file.absolute(), "/Fo" + str((Path.cwd() / "build" / (file.name.removesuffix(".cpp").removesuffix(".cxx") + ".o")).relative_to(Path.cwd()))
+            "cl", "/c", "/TP", *CompileFlags.get_msvc(compFlags, cpp=True), f"/std:{standard}", "/MT" if static else "/MD", file.absolute(), "/Fo" + str((Path.cwd() / "build" / (file.name.removesuffix(".cpp").removesuffix(".cxx") + ".o")).relative_to(Path.cwd()))
         )
     else:
         raise RuntimeError()
