@@ -1,6 +1,6 @@
 [project]
 name = "cbuild.py"
-version = "0.4.0"
+version = "0.4.1"
 description = "CBuild - a Python-based C/C++ build system"
 readme = "README.md"
 authors = [

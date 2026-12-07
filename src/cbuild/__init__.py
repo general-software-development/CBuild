@@ -74,7 +74,7 @@ def cli_main() -> None:
 
     import importlib.util
 
-    build_dir = Path(args.build_dir).absolute()
+    build_dir = Path(args.build_dir).resolve()
     recipe_dir = build_dir / "cbuild_blueprint.py"
 
     global _data_dir
