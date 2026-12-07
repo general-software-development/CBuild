@@ -170,7 +170,7 @@ class BuildTarget:
                 with open(file_path, 'rb') as f:
                     data = f.read()
                     h = hashlib.sha3_512(data, usedforsecurity=True)
-                    file_hashes[base64.urlsafe_b64encode(hashlib.sha1(str(file_path.resolve().relative_to(_data_dir.parent)).encode('utf8')).digest()).decode('ascii')] = base64.urlsafe_b64encode(h.digest()).decode('ascii')
+                    file_hashes[base64.urlsafe_b64encode(hashlib.sha1(str(file_path.resolve().relative_to(_data_dir.parent.resolve(), walk_up=True)).encode('utf8')).digest()).decode('ascii')] = base64.urlsafe_b64encode(h.digest()).decode('ascii')
             cached_hashes = cache.get("file_hashes", {})
             if file_hashes and all(
                 cached_hashes.get(key) == value
